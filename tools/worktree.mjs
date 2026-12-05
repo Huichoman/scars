@@ -5,6 +5,7 @@
  *     node tools/worktree.mjs create <topic> [--id <id>] [--type feat|fix|chore|docs]
  *     node tools/worktree.mjs remove <topic> [--delete-branch] [--unmerged] [--confirm]
  *     node tools/worktree.mjs list
+ *     node tools/worktree.mjs --version
  *
  * The worktree lives in a sibling folder of the repository, `../<repo>-<topic>`: inside the repository,
  * tools that walk folders (tests, linters, the agent itself) would see two copies of the code. The
@@ -30,6 +31,12 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { connect } from "node:net";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+/**
+ * Bumped whenever this file changes. A project keeps its own copy of this tool, so `session-resume`
+ * compares this number with the plugin's copy to tell when the project's copy is out of date.
+ */
+export const VERSION = "1.0.0";
 
 const TYPES = ["feat", "fix", "chore", "docs"];
 const VALID_TOPIC = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -331,6 +338,10 @@ function list() {
 
 async function main(args) {
   const [command, ...rest] = args;
+  if (command === "--version" || command === "version") {
+    console.log(VERSION);
+    return;
+  }
   const options = parseOptions(rest);
   const topic = options.positional[0];
   if (command === "create" && topic) return create(topic, options);
@@ -339,7 +350,8 @@ async function main(args) {
   console.error(
     "Usage: node tools/worktree.mjs create <topic> [--id <id>] [--type feat|fix|chore|docs]\n" +
       "       node tools/worktree.mjs remove <topic> [--delete-branch] [--unmerged] [--confirm]\n" +
-      "       node tools/worktree.mjs list",
+      "       node tools/worktree.mjs list\n" +
+      "       node tools/worktree.mjs --version",
   );
   process.exitCode = 1;
 }

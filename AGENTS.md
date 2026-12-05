@@ -1,3 +1,4 @@
+<!-- superdev-method: 1.0.0 -->
 # Working method
 
 This project works with the **superdev** method. It applies equally to any coding agent —Claude Code,
