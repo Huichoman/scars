@@ -1,0 +1,18 @@
+{
+  "language": "en",
+  "mainAgent": "claude",
+  "secondOpinion": null,
+  "secondOpinionModel": null,
+  "verify": null,
+  "onResume": [],
+  "baseBranch": "main",
+  "taskPrefix": null,
+  "adr": true,
+  "worktree": {
+    "copy": [".env"],
+    "ports": {},
+    "portStep": 10,
+    "onCreate": [],
+    "onRemove": []
+  }
+}
