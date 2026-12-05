@@ -1,4 +1,4 @@
-<!-- superdev-method: 1.0.0 -->
+<!-- superdev-method: 1.0.1 -->
 # Working method
 
 This project works with the **superdev** method. It applies equally to any coding agent —Claude Code,
@@ -92,6 +92,11 @@ passes is not debugging.
 
 - **Nothing is committed or pushed unless asked.** The work is left ready; publishing it is a separate
   decision of whoever asked for it.
+- **Before `git commit` and `git push`, the superdev hook asks the person to confirm**, in a dialog only
+  they see. You will not see it, and you get no output from it: a commit that went through was approved.
+  Do not report the confirmation as missing; if in doubt, ask the person.
+- **Commands that depend on each other run one after another, never in parallel**: `git push` only after
+  `git commit` has finished.
 - **Branches:** `type/<id>-<topic>` with the `taskPrefix` from `superdev.json`, or `type/<topic>` if there
   is none. Types: `feat`, `fix`, `chore`, `docs`. They branch off `baseBranch` and return to it by PR.
 - **One worktree per task**, in a sibling folder of the repository: `node tools/worktree.mjs create
