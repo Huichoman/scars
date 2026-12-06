@@ -158,9 +158,9 @@ describe('launcher: the server\'s lifetime follows its stdin', () => {
     assert.equal(code, 0);
   });
 
-  // Whether the server outlives a killed launcher depends on the system: on Windows it was seen to die
-  // with the launcher; on Linux and macOS, killing the launcher does not signal the server. Either way, no
-  // server may remain once stdin closes.
+  // Whether the server outlives a killed launcher is not something scars controls or relies on: in CI it
+  // was gone within a second on Windows, Linux and macOS, for reasons not established. Either way, no
+  // server may remain once stdin closes. The diagnostic records what each system does.
   it('leaves no server running once the launcher is killed and stdin closes', async (t) => {
     const child = start();
     await ready(child.stderr);
