@@ -1,0 +1,80 @@
+// An entry and its rules: docs/specification.md §2.1 (fields), §2.2 (text), §2.3 (commands), §2.4 (trust).
+import { LIMITS } from './limits.js';
+import { characterCount, checkText } from './text.js';
+
+export type Trust = 'community' | 'verified';
+export type Placeholder = 'path' | 'ref' | 'package' | 'version';
+export type Arg = string | { readonly placeholder: Placeholder };
+export interface Command { readonly program: string; readonly args: readonly Arg[] }
+export interface Entry {
+  readonly id: string; readonly tool: string; readonly symptom: string; readonly cause: string; readonly fix: string;
+  readonly commands?: readonly Command[]; readonly trust: Trust; readonly updated: string;
+}
+
+const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+interface StringField { readonly max?: number; readonly pattern?: RegExp; readonly lineFeed: boolean }
+const STRING_FIELDS: Readonly<Record<string, StringField>> = {
+  id: { max: LIMITS.maxIdLength, pattern: NAME, lineFeed: false },
+  tool: { max: LIMITS.maxToolLength, pattern: NAME, lineFeed: false },
+  symptom: { max: LIMITS.maxSymptomLength, lineFeed: false },
+  cause: { max: LIMITS.maxCauseLength, lineFeed: true },
+  fix: { max: LIMITS.maxFixLength, lineFeed: true },
+  trust: { lineFeed: false },
+  updated: { lineFeed: false },
+};
+const KNOWN_FIELDS = new Set([...Object.keys(STRING_FIELDS), 'commands']);
+
+function isRealDate(value: string): boolean {
+  const match = DATE.exec(value);
+  if (!match) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function stringFieldErrors(name: string, value: string, rule: StringField): string[] {
+  if (value === '') return [`${name}: empty`];
+  const errors: string[] = [];
+  if (rule.max !== undefined && characterCount(value) > rule.max) errors.push(`${name}: longer than ${String(rule.max)} characters`);
+  if (rule.pattern && !rule.pattern.test(value)) errors.push(`${name}: does not match ${String(rule.pattern)}`);
+  for (const v of checkText(value, { allowLineFeed: rule.lineFeed })) errors.push(`${name}: rule ${String(v.rule)} (${v.reason})`);
+  return errors;
+}
+
+export function validateEntry(value: unknown): string[] {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return ['not an object'];
+  const record = value as Record<string, unknown>;
+  const errors: string[] = [];
+  for (const key of Object.keys(record)) if (!KNOWN_FIELDS.has(key)) errors.push(`${key}: unknown field`);
+  for (const [name, rule] of Object.entries(STRING_FIELDS)) {
+    const field = record[name];
+    if (field === undefined) errors.push(`${name}: missing`);
+    else if (typeof field !== 'string') errors.push(`${name}: must be a string`);
+    else errors.push(...stringFieldErrors(name, field, rule));
+  }
+  if (typeof record.trust === 'string' && record.trust !== 'community' && record.trust !== 'verified') {
+    errors.push(`trust: must be community or verified, not ${record.trust}`);
+  }
+  if (typeof record.updated === 'string' && !isRealDate(record.updated)) errors.push('updated: not a real YYYY-MM-DD date');
+  if (record.commands !== undefined) {
+    // Fail closed until the command policy of spec §2.3 is decided and written.
+    errors.push(Array.isArray(record.commands)
+      ? 'commands: not accepted until the command policy (spec §2.3) exists'
+      : 'commands: must be a list');
+  }
+  return errors;
+}
+
+// The text rules again, on an entry that already passed validateEntry (spec §4.4, item 5).
+export function entryTextViolations(entry: Entry): string[] {
+  const errors: string[] = [];
+  for (const [name, rule] of Object.entries(STRING_FIELDS)) {
+    const value = (entry as unknown as Record<string, unknown>)[name];
+    if (typeof value === 'string') {
+      for (const v of checkText(value, { allowLineFeed: rule.lineFeed })) errors.push(`${name}: rule ${String(v.rule)} (${v.reason})`);
+    }
+  }
+  return errors;
+}
