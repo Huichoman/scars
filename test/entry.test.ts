@@ -63,8 +63,15 @@ describe('entry: text rules apply to every string field (spec §2.2)', () => {
 });
 
 describe('entry: commands (spec §2.3)', () => {
-  it('rejects commands until the command policy exists', () => {
-    fails({ commands: [{ program: 'node', args: ['--version'] }] }, /commands: not accepted until the command policy/);
+  it('accepts commands the policy allows', () => {
+    assert.deepEqual(errors({ commands: [{ program: 'node', args: ['--version'] }, { program: 'git', args: ['ls-files', '--eol', { placeholder: 'path' }] }] }), []);
   });
-  it('rejects commands that are not a list', () => { fails({ commands: 'node --version' }, /commands: /); });
+  it('rejects a command the policy refuses, naming the command and the rule', () => {
+    fails({ commands: [{ program: 'node', args: ['--version'] }, { program: 'npm', args: ['test'] }] }, /commands\[2\]: rule 9/);
+  });
+  it('rejects commands that are not a list', () => { fails({ commands: 'node --version' }, /commands: must be a list/); });
+  it(`rejects more than maxCommands (${String(LIMITS.maxCommands)}) commands`, () => {
+    fails({ commands: Array.from({ length: LIMITS.maxCommands + 1 }, () => ({ program: 'node', args: ['--version'] })) }, /commands: more than/);
+  });
+  it('accepts an empty list of commands: the specification sets only a maximum', () => { assert.deepEqual(errors({ commands: [] }), []); });
 });

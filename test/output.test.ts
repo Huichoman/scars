@@ -32,6 +32,13 @@ describe('output: entries pass the text rules again before they are returned', (
   });
 });
 
+describe('output: commands are checked again too', () => {
+  it('leaves out an entry whose command argument fails the text rules', () => {
+    const bad: Entry = { ...entry, id: 'bad-command', commands: [{ program: 'git', args: ['config', '--get', `a${String.fromCodePoint(0x200B)}b`] }] };
+    assert.deepEqual(servable([bad], () => undefined), []);
+  });
+});
+
 describe('rate limit', () => {
   it('allows the given number of calls per minute, then refuses until the window moves', () => {
     let now = 0;

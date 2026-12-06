@@ -133,10 +133,10 @@ Rules:
    `node <file>`, `npm test`, `npm run`, `npm start`, `npm install`, `npm ci`, `npm exec`. For `node` the
    only command allowed is `node --version`.
 
-The allowlist, the per-subcommand flag lists and the per-program rejections form the **command policy**, a
-file versioned in the engine repository. A change to it is reviewed as security code. Phase 1 starts with
-`git`, `node` and `npm`, each with a short list of read-only subcommands (rule 9); the exact list is
-written with the policy file.
+The allowlist, the per-subcommand flag lists and operands, and the per-program rejections form the
+**command policy**: [`src/policy.ts`](../src/policy.ts) in the engine repository, the only place where those
+lists are written. A change to it is reviewed as security code. Phase 1 allows `git`, `node` and `npm`, each
+with a short list of read-only subcommands (rule 9).
 
 | Command | Result |
 |---|---|

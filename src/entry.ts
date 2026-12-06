@@ -1,9 +1,10 @@
 // An entry and its rules: docs/specification.md §2.1 (fields), §2.2 (text), §2.3 (commands), §2.4 (trust).
+import { validateCommand } from './command.js';
 import { LIMITS } from './limits.js';
+import type { Placeholder } from './policy.js';
 import { characterCount, checkText } from './text.js';
 
 export type Trust = 'community' | 'verified';
-export type Placeholder = 'path' | 'ref' | 'package' | 'version';
 export type Arg = string | { readonly placeholder: Placeholder };
 export interface Command { readonly program: string; readonly args: readonly Arg[] }
 export interface Entry {
@@ -59,10 +60,13 @@ export function validateEntry(value: unknown): string[] {
   }
   if (typeof record.updated === 'string' && !isRealDate(record.updated)) errors.push('updated: not a real YYYY-MM-DD date');
   if (record.commands !== undefined) {
-    // Fail closed until the command policy of spec §2.3 is decided and written.
-    errors.push(Array.isArray(record.commands)
-      ? 'commands: not accepted until the command policy (spec §2.3) exists'
-      : 'commands: must be a list');
+    if (!Array.isArray(record.commands)) errors.push('commands: must be a list');
+    else if (record.commands.length > LIMITS.maxCommands) errors.push(`commands: more than ${String(LIMITS.maxCommands)}`);
+    else {
+      record.commands.forEach((command: unknown, i) => {
+        for (const v of validateCommand(command)) errors.push(`commands[${String(i + 1)}]: rule ${String(v.rule)} (${v.reason})`);
+      });
+    }
   }
   return errors;
 }
@@ -76,5 +80,10 @@ export function entryTextViolations(entry: Entry): string[] {
       for (const v of checkText(value, { allowLineFeed: rule.lineFeed })) errors.push(`${name}: rule ${String(v.rule)} (${v.reason})`);
     }
   }
+  (entry.commands ?? []).forEach((command, i) => {
+    for (const text of [command.program, ...command.args.flatMap((a) => (typeof a === 'string' ? [a] : []))]) {
+      for (const v of checkText(text, { allowLineFeed: false })) errors.push(`commands[${String(i + 1)}]: rule ${String(v.rule)} (${v.reason})`);
+    }
+  });
   return errors;
 }

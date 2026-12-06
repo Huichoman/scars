@@ -94,6 +94,16 @@ describe('server: search over MCP, through the launcher', () => {
     await session.close();
   });
 
+  it('returns the commands of an entry as a program and an argument array', async () => {
+    const commands = [{ program: 'git', args: ['ls-files', '--eol', { placeholder: 'path' }] }];
+    f = makeFixture([{ ...verified, commands }]);
+    const session = await openSession(f);
+    const result = toolResult(await session.request('tools/call', { name: 'search', arguments: { query: 'crlf' } }));
+    assert.notEqual(result.isError, true, JSON.stringify(result));
+    assert.deepEqual((result.structuredContent?.entries[0] as { commands?: unknown } | undefined)?.commands, commands);
+    await session.close();
+  });
+
   it('serves community entries only with --serve community', async () => {
     f = makeFixture([verified, community]);
     const plain = await openSession(f);
@@ -147,11 +157,11 @@ describe('server: startup refuses a bundle that breaks the specification', () =>
     assert.match(r.stderr, /entry bad-entry: cause: rule 4/);
   });
 
-  it('refuses an entry with commands until the command policy exists', () => {
-    f = makeFixture([{ ...verified, commands: [{ program: 'node', args: ['--version'] }] }]);
+  it('refuses an entry whose command breaks the command policy', () => {
+    f = makeFixture([{ ...verified, commands: [{ program: 'git', args: ['config', 'core.hooksPath', '.hooks'] }] }]);
     const r = runNode(launcherPath, launcherArgs(f));
     assert.equal(r.status, REFUSED, r.stderr);
-    assert.match(r.stderr, /commands: not accepted until the command policy/);
+    assert.match(r.stderr, /entry git-crlf: commands\[1\]: rule 7/);
   });
 
   it('refuses a --serve value other than community', () => {

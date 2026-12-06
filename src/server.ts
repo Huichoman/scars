@@ -8,6 +8,7 @@ import type { Entry } from './entry.js';
 import { packageRoot, Refusal, REFUSED } from './launcher.js';
 import { LIMITS } from './limits.js';
 import { frame, servable } from './output.js';
+import { PLACEHOLDERS } from './policy.js';
 import { RateLimiter } from './rate.js';
 import { search } from './search.js';
 import { checkConfinement } from './startup.js';
@@ -61,7 +62,7 @@ async function serve(entries: readonly Entry[], options: Options): Promise<void>
   const { serveStdio } = await import('@modelcontextprotocol/server/stdio');
   const z = await import('zod/v4');
 
-  const placeholder = z.object({ placeholder: z.enum(['path', 'ref', 'package', 'version']) });
+  const placeholder = z.object({ placeholder: z.enum(PLACEHOLDERS) });
   const entrySchema = z.object({
     id: z.string(), tool: z.string(), symptom: z.string(), cause: z.string(), fix: z.string(),
     commands: z.array(z.object({ program: z.string(), args: z.array(z.union([z.string(), placeholder])) })).optional(),
