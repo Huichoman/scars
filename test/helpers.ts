@@ -18,7 +18,7 @@ export interface Fixture {
   cleanup(): void;
 }
 
-export function makeFixture(): Fixture {
+export function makeFixture(entries: readonly unknown[] = []): Fixture {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'scars-test-')));
   const data = join(root, 'data');
   const queue = join(data, 'queue');
@@ -26,7 +26,7 @@ export function makeFixture(): Fixture {
   mkdirSync(queue, { recursive: true });
   mkdirSync(outside);
   const base = join(data, 'base.json');
-  const content = JSON.stringify({ entries: [] });
+  const content = JSON.stringify({ format: 1, entries });
   writeFileSync(base, content);
   writeFileSync(join(outside, 'victim.txt'), 'ORIGINAL');
   const hash = createHash('sha256').update(content).digest('hex');

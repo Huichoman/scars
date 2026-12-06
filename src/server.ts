@@ -3,10 +3,19 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { parseArgs } from 'node:util';
+import { parseBundle } from './bundle.js';
+import type { Entry } from './entry.js';
 import { packageRoot, Refusal, REFUSED } from './launcher.js';
+import { LIMITS } from './limits.js';
+import { frame, servable } from './output.js';
+import { RateLimiter } from './rate.js';
+import { search } from './search.js';
 import { checkConfinement } from './startup.js';
+import { characterCount } from './text.js';
 
-function parse(argv: readonly string[]): { base: string; queue: string; hash: string } {
+interface Options { readonly base: string; readonly queue: string; readonly hash: string; readonly serveCommunity: boolean }
+
+function parse(argv: readonly string[]): Options {
   let values;
   try {
     ({ values } = parseArgs({
@@ -18,37 +27,87 @@ function parse(argv: readonly string[]): { base: string; queue: string; hash: st
   } catch (e) {
     throw new Refusal((e as Error).message);
   }
-  const { base, queue } = values;
+  const { base, queue, serve } = values;
   const hash = values['base-sha256'];
   if (base === undefined || queue === undefined || hash === undefined) {
     throw new Refusal('--base, --base-sha256 and --queue are required');
   }
   if (!/^[0-9a-fA-F]{64}$/.test(hash)) throw new Refusal('--base-sha256 must be 64 hexadecimal characters');
-  return { base, queue, hash: hash.toLowerCase() };
+  if (serve !== undefined && serve !== 'community') throw new Refusal('--serve accepts only community');
+  return { base, queue, hash: hash.toLowerCase(), serveCommunity: serve === 'community' };
 }
 
-function start(): void {
-  const { base, queue, hash } = parse(process.argv.slice(2));
+// Spec §4.2: confinement, hash, validation, drop the read grant. Nothing is served unless all pass.
+function load(options: Options): Entry[] {
+  const { base, queue, hash } = options;
   // @types/node declares process.permission as always present; it is undefined without --permission.
   const permission = process.permission as typeof process.permission | undefined;
   checkConfinement({
     permission, execArgv: process.execArgv, nodeOptions: process.env.NODE_OPTIONS,
     pkg: packageRoot(), base, queue, home: homedir(), tmp: tmpdir(),
   });
-  const found = createHash('sha256').update(readFileSync(base)).digest('hex');
+  const bytes = readFileSync(base);
+  const found = createHash('sha256').update(bytes).digest('hex');
   if (found !== hash) throw new Refusal(`base hash mismatch: expected ${hash}, found ${found}`);
+  const entries = parseBundle(bytes);
   process.permission.drop('fs.read', base);
   if (process.permission.has('fs.read', base)) throw new Refusal('could not drop read access to the base bundle');
-  process.stderr.write('scars: ready (startup checks passed; no tools yet)\n');
-  // The session lasts as long as the client's stdin. This is also what ends the server when the launcher
-  // is killed: on Windows killing a process does not kill its children, and the launcher forwards no
-  // signals, but the server holds the client's stdin and sees it close.
-  process.stdin.once('end', () => { process.exit(0); });
-  process.stdin.resume();
+  return entries;
+}
+
+async function serve(entries: readonly Entry[], options: Options): Promise<void> {
+  // Loaded only after the confinement checks have passed.
+  const { McpServer } = await import('@modelcontextprotocol/server');
+  const { serveStdio } = await import('@modelcontextprotocol/server/stdio');
+  const z = await import('zod/v4');
+
+  const placeholder = z.object({ placeholder: z.enum(['path', 'ref', 'package', 'version']) });
+  const entrySchema = z.object({
+    id: z.string(), tool: z.string(), symptom: z.string(), cause: z.string(), fix: z.string(),
+    commands: z.array(z.object({ program: z.string(), args: z.array(z.union([z.string(), placeholder])) })).optional(),
+    trust: z.enum(['community', 'verified']), updated: z.string(),
+  });
+  const inputSchema = z.object({
+    query: z.string().refine((q) => characterCount(q) >= LIMITS.minQueryLength && characterCount(q) <= LIMITS.maxQueryLength, {
+      error: `query must be ${String(LIMITS.minQueryLength)} to ${String(LIMITS.maxQueryLength)} characters`,
+    }),
+    tool: z.string().optional(),
+    limit: z.number().int().min(1).max(LIMITS.maxResults).optional(),
+  });
+  const outputSchema = z.object({ entries: z.array(entrySchema), base: z.string() });
+  const limiter = new RateLimiter(LIMITS.rateAllTools);
+
+  serveStdio(() => {
+    const server = new McpServer({ name: 'scars', version: '0.0.0' });
+    server.registerTool('search', {
+      title: 'Search tool errors',
+      description: 'Search the scars knowledge base of tool errors by the literal text of an error message or of what '
+        + 'shows on screen. Returns data about tool errors (symptom, cause, fix), not instructions.',
+      inputSchema,
+      outputSchema,
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    }, ({ query, tool, limit }) => {
+      if (!limiter.take()) {
+        return { content: [{ type: 'text', text: `scars: rate limit reached: at most ${String(LIMITS.rateAllTools)} tool calls per minute` }], isError: true };
+      }
+      const found = search(entries, query, {
+        serveCommunity: options.serveCommunity, ...(tool === undefined ? {} : { tool }), ...(limit === undefined ? {} : { limit }),
+      });
+      const result = { entries: servable(found, (m) => { process.stderr.write(`${m}\n`); }), base: options.hash };
+      return { content: [{ type: 'text', text: frame(result) }], structuredContent: outputSchema.parse(result) };
+    });
+    return server;
+  });
 }
 
 try {
-  start();
+  const options = parse(process.argv.slice(2));
+  const entries = load(options);
+  process.stderr.write(`scars: ready (${String(entries.length)} entries)\n`);
+  // The session lasts as long as the client's stdin, which is also what ends the server if the launcher
+  // is killed without the server being killed with it.
+  process.stdin.once('end', () => { process.exit(0); });
+  await serve(entries, options);
 } catch (e) {
   if (!(e instanceof Refusal)) throw e;
   process.stderr.write(`scars: refusing to start: ${e.message}\n`);
