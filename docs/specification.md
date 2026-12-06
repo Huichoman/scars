@@ -311,7 +311,7 @@ whitespace collapsed to one space; an entry matches if its normalized `symptom` 
 | `0001.json` was planted as a dangling junction after start | the check after creating finds a folder: refused, and no more proposals until restart. Windows has already created an empty folder at the junction's target (ADR-0004) |
 | Proposal whose `fix` contains a web link | refused: §2.2 rule 3 |
 
-### 5.2 From the queue to the base (review) — proposal for review
+### 5.2 From the queue to the base (review)
 
 The server cannot read the queue, so a proposal leaves it only through a person and a separate command.
 
@@ -362,27 +362,28 @@ spaces, line feeds in `cause` and `fix`, and values such as `yes`, `no`, `null`,
 
 ## 6. Limits
 
-The only place where these numbers are written.
+The only place where these numbers are written. A **decided** value is settled. An **initial value** is
+decided as a starting point, to be revisited with real use.
 
 | Name | Value | Status |
 |---|---|---|
 | `queueSlots` | 100 | decided |
 | `maxProposalBytes` | 8 KiB (8192 bytes, UTF-8) | decided |
-| `maxIdLength` | 64 characters | proposal |
-| `maxToolLength` | 32 characters | proposal |
-| `maxSymptomLength` | 500 characters | proposal |
-| `maxCauseLength` | 2000 characters | proposal |
-| `maxFixLength` | 4000 characters | proposal |
-| `maxCommands` | 10 per entry | proposal |
-| `maxArgs` | 16 per command | proposal |
-| `maxArgLength` | 200 characters | proposal |
-| `maxOpaqueRun` | 64 characters | proposal |
-| `minQueryLength` | 3 characters | proposal |
-| `maxQueryLength` | 200 characters | proposal |
-| `defaultResults` | 5 | proposal |
-| `maxResults` | 20 | proposal |
-| `rateAllTools` | 120 calls per minute per process | proposal |
-| `rateProposals` | 10 calls per minute per process | proposal |
+| `maxIdLength` | 64 characters | initial value |
+| `maxToolLength` | 32 characters | initial value |
+| `maxSymptomLength` | 500 characters | initial value |
+| `maxCauseLength` | 2000 characters | initial value |
+| `maxFixLength` | 4000 characters | initial value |
+| `maxCommands` | 10 per entry | initial value |
+| `maxArgs` | 16 per command | initial value |
+| `maxArgLength` | 200 characters | initial value |
+| `maxOpaqueRun` | 64 characters | initial value |
+| `minQueryLength` | 3 characters | initial value |
+| `maxQueryLength` | 200 characters | initial value |
+| `defaultResults` | 5 | initial value |
+| `maxResults` | 20 | initial value |
+| `rateAllTools` | 120 calls per minute per process | initial value |
+| `rateProposals` | 10 calls per minute per process | initial value |
 
 ## 7. Out of scope in phase 1
 
