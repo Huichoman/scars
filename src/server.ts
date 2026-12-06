@@ -40,6 +40,11 @@ function start(): void {
   process.permission.drop('fs.read', base);
   if (process.permission.has('fs.read', base)) throw new Refusal('could not drop read access to the base bundle');
   process.stderr.write('scars: ready (startup checks passed; no tools yet)\n');
+  // The session lasts as long as the client's stdin. This is also what ends the server when the launcher
+  // is killed: on Windows killing a process does not kill its children, and the launcher forwards no
+  // signals, but the server holds the client's stdin and sees it close.
+  process.stdin.once('end', () => { process.exit(0); });
+  process.stdin.resume();
 }
 
 try {

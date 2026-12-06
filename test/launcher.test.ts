@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { linkSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Readable, Writable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { checkNodeVersion, grantFlags, packageRoot, Refusal, REFUSED } from '../src/launcher.js';
 import { type Fixture, launcherArgs, launcherPath, makeFixture, runNode, withoutNodeOptions } from './helpers.js';
@@ -122,5 +126,51 @@ describe('launcher: start', () => {
     const r = runNode(launcherPath, launcherArgs(f, '0'.repeat(64)), { env: withoutNodeOptions(process.env) });
     assert.equal(r.status, REFUSED, r.stderr);
     assert.match(r.stderr, /base hash mismatch/);
+  });
+});
+
+describe('launcher: the server\'s lifetime follows its stdin', () => {
+  let f: Fixture;
+  beforeEach(() => { f = makeFixture(); });
+  afterEach(() => { f.cleanup(); });
+
+  const start = (): ChildProcessByStdio<Writable, null, Readable> =>
+    spawn(process.execPath, [launcherPath, ...launcherArgs(f)], { stdio: ['pipe', 'ignore', 'pipe'], env: withoutNodeOptions(process.env) });
+  const ready = (stderr: Readable): Promise<void> => new Promise((resolve, reject) => {
+    let text = '';
+    stderr.on('data', (chunk: Buffer) => { text += chunk.toString(); if (text.includes('scars: ready')) resolve(); });
+    stderr.once('end', () => { reject(new Error(`stderr ended before ready: ${text}`)); });
+  });
+  // The server inherits the stderr pipe, so the pipe ends only when the server, and not just the launcher, is gone.
+  const serverGone = (stderr: Readable): Promise<void> => new Promise((resolve) => {
+    if (stderr.readableEnded) { resolve(); return; }
+    stderr.once('end', () => { resolve(); });
+  });
+
+  it('keeps the server running while stdin is open, and ends it when stdin closes', async () => {
+    const child = start();
+    await ready(child.stderr);
+    await delay(1000);
+    assert.equal(child.exitCode, null, 'the server exited while its stdin was still open');
+    const exited = once(child, 'exit');
+    child.stdin.end();
+    const [code] = await Promise.race([exited, delay(10_000).then(() => { throw new Error('still running 10 s after stdin closed'); })]) as [number | null];
+    assert.equal(code, 0);
+  });
+
+  // Whether the server outlives a killed launcher is not something scars controls or relies on: in CI it
+  // was gone within a second on Windows, Linux and macOS, for reasons not established. Either way, no
+  // server may remain once stdin closes. The diagnostic records what each system does.
+  it('leaves no server running once the launcher is killed and stdin closes', async (t) => {
+    const child = start();
+    await ready(child.stderr);
+    const gone = serverGone(child.stderr);
+    child.kill();
+    await once(child, 'exit');
+    const before = await Promise.race([gone.then(() => 'gone'), delay(1000).then(() => 'alive')]);
+    t.diagnostic(`${process.platform}: one second after the launcher was killed, the server was ${before}`);
+    child.stdin.end();
+    const after = await Promise.race([gone.then(() => 'gone'), delay(10_000).then(() => 'alive')]);
+    assert.equal(after, 'gone', 'the server was still running 10 s after its stdin closed');
   });
 });
