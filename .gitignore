@@ -1,2 +1,6 @@
 # superdev: working memory, not versioned
 .superdev/
+
+# build output and installed dependencies
+dist/
+node_modules/
