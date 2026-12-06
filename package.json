@@ -1,0 +1,42 @@
+{
+  "name": "@huichoman/scars",
+  "version": "0.0.0",
+  "private": true,
+  "description": "MCP server for a knowledge base of tool errors, searchable by their literal symptom",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Huichoman/scars.git"
+  },
+  "type": "module",
+  "bin": {
+    "scars": "dist/src/launcher.js"
+  },
+  "files": [
+    "dist/src/"
+  ],
+  "engines": {
+    "node": ">=25"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "node --test \"dist/test/**/*.test.js\"",
+    "verify": "npm run lint && npm run build && npm test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.11",
+    "eslint": "10.16.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0"
+  },
+  "bundleDependencies": [
+    "@modelcontextprotocol/server",
+    "zod"
+  ]
+}
