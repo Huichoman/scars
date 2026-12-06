@@ -25,6 +25,7 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - run: npm ci --ignore-scripts
+      - run: npm audit signatures
       - run: npm run verify
 
   gitleaks:
