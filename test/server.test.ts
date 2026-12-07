@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { linkSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { REFUSED } from '../src/launcher.js';
 import { LIMITS } from '../src/limits.js';
@@ -59,7 +61,10 @@ async function openSession(f: Fixture, extra: readonly string[] = []): Promise<S
 }
 
 interface ToolResult { content: { type: string; text: string }[]; structuredContent?: { entries: { id: string; trust: string }[]; base: string }; isError?: boolean }
-const toolResult = (reply: Record<string, unknown>): ToolResult => reply.result as ToolResult;
+const toolResult = (reply: Record<string, unknown>): ToolResult => {
+  assert.ok(reply.result, `not a tool result: ${JSON.stringify(reply)}`);
+  return reply.result as ToolResult;
+};
 
 const verified = { ...validEntry, id: 'git-crlf', tool: 'git', symptom: 'LF will be replaced by CRLF the next time Git touches it' };
 const community = { ...verified, id: 'git-crlf-community', trust: 'community' };
@@ -142,6 +147,130 @@ describe('server: search over MCP, through the launcher', () => {
     const refused = replies.filter((r) => toolResult(r).isError === true);
     assert.equal(refused.length, 1);
     assert.match(toolResult(refused[0] ?? {}).content[0]?.text ?? '', /rate limit/);
+    await session.close();
+  });
+});
+
+const textOf = (result: ToolResult): string => result.content.map((c) => c.text).join('\n');
+
+describe('server: get over MCP, through the launcher', () => {
+  let f: Fixture | undefined;
+  afterEach(() => { stopChildren(); f?.cleanup(); f = undefined; });
+
+  it('lists get as a read-only tool with an output schema, and propose as a tool that writes', async () => {
+    f = makeFixture([verified]);
+    const session = await openSession(f);
+    const tools = (await session.request('tools/list', {})).result as { tools: { name: string; outputSchema?: unknown; annotations?: { readOnlyHint?: boolean } }[] };
+    const getTool = tools.tools.find((t) => t.name === 'get');
+    const proposeTool = tools.tools.find((t) => t.name === 'propose');
+    assert.ok(getTool && proposeTool, JSON.stringify(tools));
+    assert.ok(getTool.outputSchema);
+    assert.equal(getTool.annotations?.readOnlyHint, true);
+    assert.ok(proposeTool.outputSchema);
+    assert.equal(proposeTool.annotations?.readOnlyHint, false);
+    await session.close();
+  });
+
+  it('returns the entry with that id as structured content and as the framed text block, with the bundle hash', async () => {
+    f = makeFixture([verified]);
+    const session = await openSession(f);
+    const result = toolResult(await session.request('tools/call', { name: 'get', arguments: { id: 'git-crlf' } }));
+    assert.notEqual(result.isError, true, JSON.stringify(result));
+    assert.deepEqual(result.structuredContent?.entries.map((e) => e.id), ['git-crlf']);
+    assert.equal(result.structuredContent.base, f.hash);
+    assert.match(textOf(result), /^\[scars\] Data from the scars knowledge base[\s\S]*\[scars\] End of data\.$/);
+    await session.close();
+  });
+
+  it('answers not found for an id that is not in the base, without repeating the id', async () => {
+    f = makeFixture([verified]);
+    const session = await openSession(f);
+    const result = toolResult(await session.request('tools/call', { name: 'get', arguments: { id: 'no-such-entry' } }));
+    assert.equal(result.isError, true, JSON.stringify(result));
+    assert.match(textOf(result), /no entry with that id/);
+    assert.doesNotMatch(textOf(result), /no-such-entry/);
+    await session.close();
+  });
+
+  it('serves a community entry only with --serve community', async () => {
+    f = makeFixture([verified, community]);
+    const plain = await openSession(f);
+    assert.equal(toolResult(await plain.request('tools/call', { name: 'get', arguments: { id: 'git-crlf-community' } })).isError, true);
+    await plain.close();
+    const opted = await openSession(f, ['--serve', 'community']);
+    const found = toolResult(await opted.request('tools/call', { name: 'get', arguments: { id: 'git-crlf-community' } }));
+    assert.deepEqual(found.structuredContent?.entries.map((e) => e.id), ['git-crlf-community']);
+    await opted.close();
+  });
+});
+
+const proposal = {
+  id: 'npm-eresolve-peer',
+  tool: 'npm',
+  symptom: 'npm error code ERESOLVE',
+  cause: 'A peer dependency range cannot be satisfied by the versions in the tree.',
+  fix: 'Align the versions so that the peer range is satisfied.',
+};
+
+describe('server: propose over MCP, through the launcher (spec §5.1)', () => {
+  let f: Fixture | undefined;
+  afterEach(() => { stopChildren(); f?.cleanup(); f = undefined; });
+  const propose = async (session: Session, args: Record<string, unknown>): Promise<ToolResult> =>
+    toolResult(await session.request('tools/call', { name: 'propose', arguments: args }));
+  const slots = (): string[] => readdirSync(f?.queue ?? '');
+
+  it('writes a valid proposal to 0001.json in an empty queue, with the client as it gave its name and version', async () => {
+    f = makeFixture([verified]);
+    const session = await openSession(f);
+    const result = await propose(session, { ...proposal, commands: [{ program: 'npm', args: ['ls', '--all'] }] });
+    assert.notEqual(result.isError, true, JSON.stringify(result));
+    assert.deepEqual(result.structuredContent, { slot: '0001.json' });
+    assert.deepEqual(slots(), ['0001.json']);
+    const file = JSON.parse(readFileSync(join(f.queue, '0001.json'), 'utf8')) as Record<string, unknown>;
+    assert.equal(file.format, 1);
+    assert.match(String(file.proposedAt), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.deepEqual(file.client, { name: 'scars-test', version: '0' });
+    assert.deepEqual(file.entry, { ...proposal, commands: [{ program: 'npm', args: ['ls', '--all'] }] });
+    await session.close();
+  });
+
+  for (const [what, args, pattern] of [
+    ['trust, which is not an input', { ...proposal, trust: 'verified' }, /trust/],
+    ['an id that breaks the pattern', { ...proposal, id: '../escape' }, /id/],
+    ['a web link in fix (spec §2.2 rule 3)', { ...proposal, fix: 'See https://example.com' }, /fix: rule 3/],
+    ['an id already in the base', { ...proposal, id: 'git-crlf' }, /id: already in the base/],
+    ['a file over maxProposalBytes', { ...proposal, cause: 'ñ'.repeat(LIMITS.maxCauseLength), fix: 'ñ'.repeat(LIMITS.maxFixLength) }, /too large/],
+  ] as const) {
+    it(`refuses a proposal with ${what}, and writes nothing`, async () => {
+      f = makeFixture([verified]);
+      const session = await openSession(f);
+      const result = await propose(session, args);
+      assert.equal(result.isError, true, JSON.stringify(result));
+      assert.match(textOf(result), pattern);
+      assert.deepEqual(slots(), []);
+      await session.close();
+    });
+  }
+
+  it('skips a slot planted as a hard link after start, and leaves the linked file alone', async () => {
+    f = makeFixture([verified]);
+    const session = await openSession(f);
+    const victim = join(f.outside, 'victim.txt');
+    linkSync(victim, join(f.queue, '0001.json'));
+    const result = await propose(session, proposal);
+    assert.deepEqual(result.structuredContent, { slot: '0002.json' }, JSON.stringify(result));
+    assert.equal(readFileSync(victim, 'utf8'), 'ORIGINAL');
+    await session.close();
+  });
+
+  it(`accepts at most rateProposals (${String(LIMITS.rateProposals)}) proposals per minute`, async () => {
+    f = makeFixture([verified]);
+    const session = await openSession(f);
+    const results = await Promise.all(Array.from({ length: LIMITS.rateProposals + 1 }, (_, i) => propose(session, { ...proposal, id: `proposal-${String(i)}` })));
+    const refused = results.filter((r) => r.isError === true);
+    assert.equal(refused.length, 1, JSON.stringify(refused));
+    assert.match(textOf(refused[0] ?? { content: [] }), /rate limit/);
+    assert.equal(slots().length, LIMITS.rateProposals);
     await session.close();
   });
 });

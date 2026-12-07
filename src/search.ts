@@ -10,6 +10,11 @@ export function normalize(text: string): string {
 
 const LEVEL = { verified: 0, community: 1 } as const;
 
+// get (spec §4.3): an exact id, under the same trust rule as search (§2.4).
+export function findById(entries: readonly Entry[], id: string, serveCommunity: boolean): Entry | undefined {
+  return entries.find((e) => e.id === id && (serveCommunity || e.trust === 'verified'));
+}
+
 export function search(entries: readonly Entry[], query: string, options: SearchOptions): Entry[] {
   const wanted = normalize(query);
   const hits = entries

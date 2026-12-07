@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { validateEntry } from '../src/entry.js';
+import { validateEntry, validateProposal } from '../src/entry.js';
 import { LIMITS } from '../src/limits.js';
 import { validEntry } from './fixtures.js';
 
+const validProposal = Object.fromEntries(Object.entries(validEntry).filter(([key]) => key !== 'trust' && key !== 'updated'));
 
 const errors = (changes: Record<string, unknown>, remove: readonly string[] = []): string[] => {
   const value = Object.fromEntries(Object.entries({ ...validEntry, ...changes }).filter(([key]) => !remove.includes(key)));
@@ -74,4 +75,33 @@ describe('entry: commands (spec §2.3)', () => {
     fails({ commands: Array.from({ length: LIMITS.maxCommands + 1 }, () => ({ program: 'node', args: ['--version'] })) }, /commands: more than/);
   });
   it('accepts an empty list of commands: the specification sets only a maximum', () => { assert.deepEqual(errors({ commands: [] }), []); });
+});
+
+describe('entry: a proposal is an entry without trust and updated (spec §4.3, §5.1)', () => {
+  const proposalFails = (value: Record<string, unknown>, pattern: RegExp): void => {
+    const found = validateProposal(value);
+    assert.ok(found.some((e) => pattern.test(e)), `expected ${String(pattern)}, got ${JSON.stringify(found)}`);
+  };
+  it('accepts a valid proposal, with or without commands', () => {
+    assert.deepEqual(validateProposal(validProposal), []);
+    assert.deepEqual(validateProposal({ ...validProposal, commands: [{ program: 'node', args: ['--version'] }] }), []);
+  });
+  it('refuses trust and updated: they are not inputs', () => {
+    proposalFails({ ...validProposal, trust: 'verified' }, /trust: not an input/);
+    proposalFails({ ...validProposal, updated: '2026-12-05' }, /updated: not an input/);
+  });
+  it('applies the same field, text and command rules as an entry', () => {
+    proposalFails({ ...validProposal, id: '../escape' }, /id: /);
+    proposalFails({ ...validProposal, fix: 'See https://example.com' }, /fix: rule 3/);
+    proposalFails({ ...validProposal, commands: [{ program: 'npm', args: ['test'] }] }, /commands\[1\]: rule 9/);
+    proposalFails({ ...validProposal, source: 'x' }, /source: unknown field/);
+  });
+  for (const field of ['id', 'tool', 'symptom', 'cause', 'fix']) {
+    it(`refuses a proposal without ${field}`, () => {
+      proposalFails(Object.fromEntries(Object.entries(validProposal).filter(([key]) => key !== field)), new RegExp(`${field}: missing`));
+    });
+  }
+  it('rejects something that is not an object', () => {
+    for (const value of [null, 'x', 1, []]) assert.ok(validateProposal(value).length > 0, JSON.stringify(value));
+  });
 });
