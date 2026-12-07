@@ -129,6 +129,24 @@ backslashes in `node -e "…"` or inline in a shell command loses its separators
 **Fix:** write the code to a script file, build paths in it with `path.join`, and pass paths to it as
 arguments.
 
+## typescript-eslint
+
+### `Promises must be awaited, end with a call to .catch, …` (`@typescript-eslint/no-floating-promises`) on every `describe` and `it` from `node:test`
+
+**Cause:** `describe` and `it` from `node:test` return promises, which the test runner awaits itself; the
+type-checked rule cannot know that (seen with typescript-eslint 8.74 and `strictTypeChecked`).
+
+**Fix:** for the test files only, mark them as known-safe calls:
+`'@typescript-eslint/no-floating-promises': ['error', { allowForKnownSafeCalls: [{ from: 'package', name: ['describe', 'it'], package: 'node:test' }] }]`.
+
+### `Unnecessary conditional, the types have no overlap` (`@typescript-eslint/no-unnecessary-condition`) on `process.permission !== undefined`
+
+**Cause:** `@types/node` declares `process.permission` as always present, but at runtime it is
+`undefined` unless Node was started with `--permission` (seen with `@types/node` 26.6).
+
+**Fix:** widen the type where the check happens:
+`(process.permission as typeof process.permission | undefined) !== undefined`.
+
 <!--
 ## <Tool>
 
