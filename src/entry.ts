@@ -25,7 +25,9 @@ const STRING_FIELDS: Readonly<Record<string, StringField>> = {
   trust: { lineFeed: false },
   updated: { lineFeed: false },
 };
-const KNOWN_FIELDS = new Set([...Object.keys(STRING_FIELDS), 'commands']);
+// Only a maintainer sets these, by merging into the base (spec §2.4), so propose does not take them.
+const SET_BY_MAINTAINER = new Set(['trust', 'updated']);
+const PROPOSAL_STRING_FIELDS = Object.fromEntries(Object.entries(STRING_FIELDS).filter(([name]) => !SET_BY_MAINTAINER.has(name)));
 
 function isRealDate(value: string): boolean {
   const match = DATE.exec(value);
@@ -45,20 +47,33 @@ function stringFieldErrors(name: string, value: string, rule: StringField): stri
 }
 
 export function validateEntry(value: unknown): string[] {
+  return validateRecord(value, STRING_FIELDS);
+}
+
+export type Proposal = Omit<Entry, 'trust' | 'updated'>;
+
+export function validateProposal(value: unknown): string[] {
+  return validateRecord(value, PROPOSAL_STRING_FIELDS);
+}
+
+function validateRecord(value: unknown, fields: Readonly<Record<string, StringField>>): string[] {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return ['not an object'];
   const record = value as Record<string, unknown>;
   const errors: string[] = [];
-  for (const key of Object.keys(record)) if (!KNOWN_FIELDS.has(key)) errors.push(`${key}: unknown field`);
-  for (const [name, rule] of Object.entries(STRING_FIELDS)) {
+  const known = new Set([...Object.keys(fields), 'commands']);
+  for (const key of Object.keys(record)) {
+    if (!known.has(key)) errors.push(SET_BY_MAINTAINER.has(key) ? `${key}: not an input` : `${key}: unknown field`);
+  }
+  for (const [name, rule] of Object.entries(fields)) {
     const field = record[name];
     if (field === undefined) errors.push(`${name}: missing`);
     else if (typeof field !== 'string') errors.push(`${name}: must be a string`);
     else errors.push(...stringFieldErrors(name, field, rule));
   }
-  if (typeof record.trust === 'string' && record.trust !== 'community' && record.trust !== 'verified') {
+  if (known.has('trust') && typeof record.trust === 'string' && record.trust !== 'community' && record.trust !== 'verified') {
     errors.push(`trust: must be community or verified, not ${record.trust}`);
   }
-  if (typeof record.updated === 'string' && !isRealDate(record.updated)) errors.push('updated: not a real YYYY-MM-DD date');
+  if (known.has('updated') && typeof record.updated === 'string' && !isRealDate(record.updated)) errors.push('updated: not a real YYYY-MM-DD date');
   if (record.commands !== undefined) {
     if (!Array.isArray(record.commands)) errors.push('commands: must be a list');
     else if (record.commands.length > LIMITS.maxCommands) errors.push(`commands: more than ${String(LIMITS.maxCommands)}`);

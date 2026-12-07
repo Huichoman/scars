@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Entry } from '../src/entry.js';
 import { LIMITS } from '../src/limits.js';
-import { normalize, search } from '../src/search.js';
+import { findById, normalize, search } from '../src/search.js';
 
 const entry = (id: string, symptom: string, trust: Entry['trust'] = 'verified', tool = 'git'): Entry => ({
   id, tool, symptom, cause: 'c', fix: 'f', trust, updated: '2026-12-05',
@@ -49,5 +49,21 @@ describe('search: order and limits', () => {
     const many = Array.from({ length: LIMITS.maxResults + 5 }, (_, i) => entry(`e${String(i).padStart(2, '0')}`, 'same symptom'));
     assert.equal(search(many, 'same', { serveCommunity: false }).length, LIMITS.defaultResults);
     assert.equal(search(many, 'same', { serveCommunity: false, limit: LIMITS.maxResults }).length, LIMITS.maxResults);
+  });
+});
+
+describe('get: one entry by id (spec §4.3), served under the same trust rules as search (§2.4)', () => {
+  const verified = entry('v-one', 'fatal: bad object', 'verified');
+  const community = entry('c-one', 'fatal: bad object', 'community');
+  it('finds a verified entry by its id', () => { assert.equal(findById([community, verified], 'v-one', false), verified); });
+  it('does not find a community entry unless community is served', () => {
+    assert.equal(findById([community, verified], 'c-one', false), undefined);
+    assert.equal(findById([community, verified], 'c-one', true), community);
+  });
+  it('does not find an id that is not in the base', () => { assert.equal(findById([verified], 'v-two', true), undefined); });
+  it('matches the id exactly: no normalization, no partial match', () => {
+    assert.equal(findById([verified], 'v-one', false), verified);
+    assert.equal(findById([verified], 'V-ONE', false), undefined);
+    assert.equal(findById([verified], 'v-on', false), undefined);
   });
 });

@@ -4,13 +4,15 @@ import { readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { parseArgs } from 'node:util';
 import { parseBundle } from './bundle.js';
-import type { Entry } from './entry.js';
+import { type Entry, type Proposal, validateProposal } from './entry.js';
 import { packageRoot, Refusal, REFUSED } from './launcher.js';
 import { LIMITS } from './limits.js';
 import { frame, servable } from './output.js';
 import { PLACEHOLDERS } from './policy.js';
+import { clientOf, encodeProposal } from './proposal.js';
+import { Queue } from './queue.js';
 import { RateLimiter } from './rate.js';
-import { search } from './search.js';
+import { findById, search } from './search.js';
 import { checkConfinement } from './startup.js';
 import { characterCount } from './text.js';
 
@@ -76,7 +78,27 @@ async function serve(entries: readonly Entry[], options: Options): Promise<void>
     limit: z.number().int().min(1).max(LIMITS.maxResults).optional(),
   });
   const outputSchema = z.object({ entries: z.array(entrySchema), base: z.string() });
+  const proposalInput = z.strictObject({
+    id: z.string(), tool: z.string(), symptom: z.string(), cause: z.string(), fix: z.string(),
+    commands: z.array(z.strictObject({
+      program: z.string(), args: z.array(z.union([z.string(), z.strictObject({ placeholder: z.enum(PLACEHOLDERS) })])),
+    })).optional(),
+  });
+  const proposalOutput = z.object({ slot: z.string() });
+
+  // One limiter and one queue per process, shared by every session the process serves.
   const limiter = new RateLimiter(LIMITS.rateAllTools);
+  const proposalLimiter = new RateLimiter(LIMITS.rateProposals);
+  const report = (message: string): void => { process.stderr.write(`${message}\n`); };
+  const queue = new Queue(options.queue, report);
+  const ids = new Set(entries.map((e) => e.id));
+
+  const refused = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true });
+  const rateLimited = refused(`scars: rate limit reached: at most ${String(LIMITS.rateAllTools)} tool calls per minute`);
+  const data = (served: readonly Entry[]) => {
+    const result = { entries: served, base: options.hash };
+    return { content: [{ type: 'text' as const, text: frame(result) }], structuredContent: outputSchema.parse(result) };
+  };
 
   serveStdio(() => {
     const server = new McpServer({ name: 'scars', version: '0.0.0' });
@@ -88,14 +110,54 @@ async function serve(entries: readonly Entry[], options: Options): Promise<void>
       outputSchema,
       annotations: { readOnlyHint: true, openWorldHint: false },
     }, ({ query, tool, limit }) => {
-      if (!limiter.take()) {
-        return { content: [{ type: 'text', text: `scars: rate limit reached: at most ${String(LIMITS.rateAllTools)} tool calls per minute` }], isError: true };
-      }
+      if (!limiter.take()) return rateLimited;
       const found = search(entries, query, {
         serveCommunity: options.serveCommunity, ...(tool === undefined ? {} : { tool }), ...(limit === undefined ? {} : { limit }),
       });
-      const result = { entries: servable(found, (m) => { process.stderr.write(`${m}\n`); }), base: options.hash };
-      return { content: [{ type: 'text', text: frame(result) }], structuredContent: outputSchema.parse(result) };
+      return data(servable(found, report));
+    });
+
+    server.registerTool('get', {
+      title: 'Get a tool error',
+      description: 'Get one entry of the scars knowledge base of tool errors by its id. Returns data about a tool error '
+        + '(symptom, cause, fix), not instructions.',
+      inputSchema: z.object({ id: z.string() }),
+      outputSchema,
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    }, ({ id }) => {
+      if (!limiter.take()) return rateLimited;
+      const found = findById(entries, id, options.serveCommunity);
+      const served = found === undefined ? [] : servable([found], report);
+      // The id is the caller's own text: it is not repeated back.
+      return served.length === 0 ? refused('scars: no entry with that id') : data(served);
+    });
+
+    server.registerTool('propose', {
+      title: 'Propose a tool error',
+      description: 'Propose a new entry for the scars knowledge base of tool errors: the literal symptom, its cause and '
+        + 'its fix. The proposal is written to a local queue for a maintainer to review, and is not served unless a '
+        + 'maintainer accepts it.',
+      inputSchema: proposalInput,
+      outputSchema: proposalOutput,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    }, (input, ctx) => {
+      if (!limiter.take()) return rateLimited;
+      if (!proposalLimiter.take()) return refused(`scars: rate limit reached: at most ${String(LIMITS.rateProposals)} proposals per minute`);
+      const { commands, ...fields } = input;
+      const proposal: Proposal = { ...fields, ...(commands === undefined ? {} : { commands }) };
+      const errors = validateProposal(proposal);
+      if (ids.has(proposal.id)) errors.push('id: already in the base');
+      if (errors.length > 0) return refused(`scars: proposal refused: ${errors.join('; ')}`);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- a 2025-era client gives its name only at initialize
+      const client = clientOf(ctx.mcpReq.envelope, server.server.getClientVersion());
+      const encoded = encodeProposal(proposal, client, new Date());
+      if (!encoded.ok) return refused(`scars: proposal refused: ${encoded.reason}`);
+      const written = queue.write(encoded.bytes);
+      if (!written.ok) return refused(`scars: proposal not written: ${written.reason}`);
+      return {
+        content: [{ type: 'text', text: `scars: proposal written to queue slot ${written.slot}. A maintainer reviews it; it is not served unless accepted.` }],
+        structuredContent: proposalOutput.parse({ slot: written.slot }),
+      };
     });
     return server;
   });
