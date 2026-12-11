@@ -147,6 +147,15 @@ type-checked rule cannot know that (seen with typescript-eslint 8.74 and `strict
 **Fix:** widen the type where the check happens:
 `(process.permission as typeof process.permission | undefined) !== undefined`.
 
+### `Unnecessary conditional, value is always falsy` (`@typescript-eslint/no-unnecessary-condition`) on a check right after `assert.equal(x.ok, false)`
+
+**Cause:** in `node:assert/strict`, `assert.equal` is an assertion function (`asserts actual is T`), so it
+narrows `x`, and a later `x.ok ? … : …` can take only one branch (seen with typescript-eslint 8.74 and
+`@types/node` 26.6).
+
+**Fix:** read the failure through a helper that narrows with a plain `if`, and drop the ternary:
+`const reasonOf = (r) => { if (r.ok) assert.fail(JSON.stringify(r)); return r.reason; };`.
+
 <!--
 ## <Tool>
 
