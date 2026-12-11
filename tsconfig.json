@@ -17,5 +17,5 @@
     "sourceMap": false,
     "declaration": false
   },
-  "include": ["src", "test"]
+  "include": ["src", "build", "test"]
 }
