@@ -5,7 +5,7 @@
   "secondOpinionModel": null,
   "verify": "npm run verify",
   "onResume": [],
-  "baseBranch": "main",
+  "baseBranch": "develop",
   "taskPrefix": null,
   "adr": true,
   "worktree": {
